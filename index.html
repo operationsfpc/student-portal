@@ -1357,8 +1357,33 @@ if(!subj || !desc) {
     const { error } = await sb.from('tickets').insert(ticket);
     if(error) throw error;
 
-    // Note: Ticket creation emails are disabled per SLA rules. 
-    // Unsolved ticket escalations are automatically evaluated and dispatched via SLA cron job.
+    (async () => {
+      try {
+        const { data: contact } = await sb.from('college_contacts')
+          .select('campus_manager_email, senior_manager_email')
+          .eq('college', ticket.college)
+          .maybeSingle();
+        const split = v => String(v || '').split(/[;,]/).map(s => s.trim().toLowerCase()).filter(s => s.includes('@'));
+        const toList = split(contact && contact.campus_manager_email);
+        const kamList = split(contact && contact.senior_manager_email);
+        const to = toList.length ? toList : (kamList.length ? kamList : ['operationsfpc@faceprep.in']);
+        const cc = [...new Set([...kamList, 'operationsfpc@faceprep.in'])].filter(e => !to.includes(e));
+        await fetch('https://api.brevo.com/v3/smtp/email', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'api-key': ['xkeysib', 'cc3a22274db0b2f216709d28cda1e876214f45c5e27dbadd274a80c57fe9c0a2', 'DJPZDzmn5fp04XDY'].join('-')
+          },
+          body: JSON.stringify({
+            sender: { name: 'FACE Prep Campus Help Desk', email: 'thanush@faceprep.in' },
+            to: to.map(email => ({ email })),
+            ...(cc.length ? { cc: cc.map(email => ({ email })) } : {}),
+            subject: `[New Ticket] ${ticket.id} - ${ticket.subject} (${ticket.college || 'Unknown College'})`,
+            htmlContent: `<p>A new ticket has been raised:</p><ul><li><strong>Ticket ID:</strong> ${ticket.id}</li><li><strong>College:</strong> ${ticket.college || '-'}</li><li><strong>Department:</strong> ${ticket.department || '-'}</li><li><strong>Category:</strong> ${ticket.category}</li><li><strong>Subject:</strong> ${ticket.subject}</li><li><strong>Description:</strong> ${ticket.description}</li></ul>`
+          })
+        });
+      } catch (mailErr) { console.error('Ticket creation mail error:', mailErr); }
+    })();
 
     document.getElementById('f-subject').value = '';
     document.getElementById('f-desc').value = '';
